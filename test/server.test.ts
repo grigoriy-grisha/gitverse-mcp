@@ -40,7 +40,7 @@ describe('gitverse MCP server', () => {
     const { mcpClient } = await connect(new Map());
     const { tools } = await mcpClient.listTools();
     expect(tools).toHaveLength(compositeTools.length);
-    expect(tools).toHaveLength(25);
+    expect(tools).toHaveLength(27);
     const names = tools.map((t) => t.name).sort();
     expect(names).toContain('getRepository');
     expect(names).toContain('approvePullRequest');

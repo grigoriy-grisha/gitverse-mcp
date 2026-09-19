@@ -2,7 +2,7 @@
 
 MCP-сервер (Model Context Protocol) для работы с GitVerse — российским сервисом хостинга репозиториев. Сервер даёт AI-ассистентам (Cursor, Claude Desktop, ZCode и любым MCP-клиентам) доступ к вашим репозиториям, pull request'ам и CI: можно листать и создавать PR, проводить code review — оставлять инлайн-комментарии к диффу, ставить вердикты `approve` / `request changes` / `decline`, назначать исполнителей и лейблы, запускать и разбирать CI-раны вплоть до логов джоб.
 
-Набор из 25 инструментов повторяет семантику популярного [bitbucket-mcp](https://www.npmjs.com/package/bitbucket-mcp): привычные имена (`getPullRequests`, `approvePullRequest`, `addPullRequestComment`…), но поверх REST API GitVerse.
+Набор из 27 инструментов повторяет семантику популярного [bitbucket-mcp](https://www.npmjs.com/package/bitbucket-mcp): привычные имена (`getPullRequests`, `approvePullRequest`, `addPullRequestComment`…), но поверх REST API GitVerse.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A520-brightgreen.svg)
@@ -28,8 +28,8 @@ MCP-сервер (Model Context Protocol) для работы с GitVerse — р
 | --- | --- |
 | **Репозитории** | `listRepositories` · `getRepository` |
 | **Pull request'ы** | `getPullRequests` · `createPullRequest` · `createDraftPullRequest` · `getPullRequest` · `updatePullRequest` · `getPullRequestActivity` · `getPullRequestCommits` · `getPullRequestDiff` |
-| **Вердикты ревью** | `approvePullRequest` · `unapprovePullRequest` · `requestChanges` · `removeChangeRequest` · `declinePullRequest` |
-| **Комментарии** | `getPullRequestComments` · `addPullRequestComment` · `updatePullRequestComment` · `deletePullRequestComment` |
+| **Ревью и вердикты** | `getPullRequestReviews` · `approvePullRequest` · `unapprovePullRequest` · `requestChanges` · `removeChangeRequest` · `declinePullRequest` |
+| **Комментарии** | `getPullRequestComments` · `addPullRequestComment` · `replyPullRequestReviewComment` · `updatePullRequestComment` · `deletePullRequestComment` |
 | **CI (Actions)** | `listPipelineRuns` · `getPipelineRun` · `runPipeline` · `getPipelineSteps` · `getPipelineStep` · `getPipelineStepLogs` |
 
 ## Установка
@@ -179,7 +179,7 @@ API GitVerse ограничивает **2000 запросов в час** на �
 
 ## Доступные инструменты
 
-Сервер предоставляет 25 инструментов для работы с репозиториями, PR и CI. Полный список по группам:
+Сервер предоставляет 27 инструментов для работы с репозиториями, PR и CI. Полный список по группам:
 
 - [Репозитории](#репозитории)
 - [Pull request'ы](#pull-requestы)
@@ -402,6 +402,22 @@ addPullRequestComment(owner, repo, 14, "Добавь обработку ошиб
   inline: { path: "src/service.ts", to: 25 }
 });
 ```
+
+#### `replyPullRequestReviewComment`
+
+Ответ **внутрь существующего инлайн-треда ревью** (находки в диффе). Работает через недокументированный, но поддерживаемый параметр `in_reply_to` эндпоинта `POST /pulls/{n}/comments`:
+
+```ts
+replyPullRequestReviewComment(owner, repo, 14, 882677, "Не воспроизводится: …");
+```
+
+`comment_id` — номер любого комментария треда (виден в URL-якоре `#comment-<id>` на странице PR).
+
+#### `getPullRequestReviews`
+
+Список ревью PR (id, состояние `APPROVED`/`REQUEST_CHANGES`/`COMMENT`, автор).
+
+> ⚠️ Ограничения публичного API GitVerse: он не отдаёт **список** инлайн-комментариев (`GET /pulls/{n}/comments` не поддерживается) и не имеет эндпоинта **резолва тредов** — «Завершить тред» умеет только веб-интерфейс (внутренний API с cookie-сессией). Если эти операции нужны не из браузера — стоит запросить их у платформы GitVerse.
 
 #### `updatePullRequestComment`
 

@@ -39,7 +39,7 @@ function tool(name: string) {
 
 describe('composite tools', () => {
   it('has unique Bitbucket-style names', () => {
-    expect(compositeTools.length).toBe(25);
+    expect(compositeTools.length).toBe(27);
     expect(new Set(compositeToolNames).size).toBe(compositeToolNames.length);
     for (const name of compositeToolNames) {
       expect(name).toMatch(/^[a-zA-Z][a-zA-Z0-9_]*$/);
@@ -130,6 +130,33 @@ describe('composite tools', () => {
       path: 'src/index.ts',
       line: 25,
     });
+  });
+
+  it('getPullRequestReviews lists reviews', async () => {
+    const { client, calls } = makeClient([{ body: [{ id: 138428, state: 'COMMENT' }] }]);
+    const result = await tool('getPullRequestReviews').handler(client, {
+      owner: 'epmp',
+      repo: 'ae-table',
+      pull_number: 14,
+    });
+    expect(result).toEqual([{ id: 138428, state: 'COMMENT' }]);
+    expect(calls[0]?.method).toBe('GET');
+    expect(calls[0]?.url).toContain('/repos/epmp/ae-table/pulls/14/reviews');
+  });
+
+  it('replyPullRequestReviewComment posts an in_reply_to comment into the thread', async () => {
+    const { client, calls } = makeClient([{ body: { id: 888130 } }]);
+    const result = await tool('replyPullRequestReviewComment').handler(client, {
+      owner: 'epmp',
+      repo: 'ae-table',
+      pull_number: 14,
+      comment_id: 882677,
+      content: 'fixed',
+    });
+    expect(result).toEqual({ id: 888130 });
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.url).toContain('/repos/epmp/ae-table/pulls/14/comments');
+    expect(calls[0]?.body).toEqual({ body: 'fixed', in_reply_to: 882677 });
   });
 
   it('unapprovePullRequest deletes only own APPROVED review', async () => {

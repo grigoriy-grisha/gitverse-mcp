@@ -330,7 +330,7 @@ export const compositeTools: CompositeTool[] = [
         })
         .optional()
         .describe('Make it an inline diff comment'),
-      reply_to: numOpt('Comment id to reply to (general comments only)'),
+      reply_to: numOpt('Comment id to reply to (general comments only; for inline review threads use replyPullRequestReviewComment)'),
     }),
     handler: async (client, args) => {
       const inline = args['inline'] as Args | undefined;
@@ -358,6 +358,33 @@ export const compositeTools: CompositeTool[] = [
         body: prune({ body: pick(args, 'content'), reply_to: pick(args, 'reply_to') }),
       });
     },
+  },
+  {
+    name: 'getPullRequestReviews',
+    description:
+      'List reviews of a pull request (id, state APPROVED/REQUEST_CHANGES/COMMENT, author). Review comments themselves are not exposed by the GitVerse public API.',
+    readOnly: true,
+    schema: z.object({ ...repoArgs, ...prArg }),
+    handler: async (client, args) =>
+      client.requestRaw({ method: 'GET', path: prPath(args, '/reviews') }),
+  },
+  {
+    name: 'replyPullRequestReviewComment',
+    description:
+      'Reply inside an existing inline review thread of a pull request. comment_id is the id of any comment of the thread (the number in the #comment-<id> anchor of the PR web page). Works through in_reply_to: POST /pulls/{n}/comments.',
+    readOnly: false,
+    schema: z.object({
+      ...repoArgs,
+      ...prArg,
+      comment_id: num('Id of the thread comment to reply to'),
+      content: str('Reply content (markdown)'),
+    }),
+    handler: async (client, args) =>
+      client.requestRaw({
+        method: 'POST',
+        path: prPath(args, '/comments'),
+        body: { body: args['content'], in_reply_to: args['comment_id'] },
+      }),
   },
   {
     name: 'updatePullRequestComment',

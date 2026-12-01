@@ -77,6 +77,58 @@ describe('gitverse MCP server', () => {
     );
   });
 
+  it('starts a thread in the general PR discussion through MCP', async () => {
+    const { mcpClient, fetchMock } = await connect(new Map([[/\/issues\/42\/comments$/, { id: 1 }]]));
+    const result = await mcpClient.callTool({
+      name: 'addPullRequestComment',
+      arguments: { owner: 'o', repo: 'r', pull_number: 42, content: 'Discuss this', is_thread: true },
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.gitverse.ru/repos/o/r/issues/42/comments',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ body: 'Discuss this', is_thread: true }) }),
+    );
+  });
+
+  it('starts a review thread on the old side of the diff through MCP', async () => {
+    const { mcpClient, fetchMock } = await connect(new Map([
+      [/\/pulls\/42$/, { head: { sha: 'abc123' } }],
+      [/\/pulls\/42\/comments$/, { id: 2 }],
+    ]));
+    const result = await mcpClient.callTool({
+      name: 'addPullRequestComment',
+      arguments: {
+        owner: 'o', repo: 'r', pull_number: 42, content: 'Why remove this?',
+        inline: { path: 'src/index.ts', to: 8, side: 'LEFT' },
+      },
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'https://api.gitverse.ru/repos/o/r/pulls/42/comments',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          body: 'Why remove this?', commit_id: 'abc123', path: 'src/index.ts', line: 8, side: 'LEFT',
+        }),
+      }),
+    );
+  });
+
+  it('rejects combining a new general thread with a reply', async () => {
+    const { mcpClient, fetchMock } = await connect(new Map());
+    const result = await mcpClient.callTool({
+      name: 'addPullRequestComment',
+      arguments: { owner: 'o', repo: 'r', pull_number: 42, content: 'Discuss this', is_thread: true, reply_to: 1 },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('reports API errors as tool errors instead of crashing', async () => {
     const fetchMock = vi.fn(async () =>
       new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'repo not found' } }), {

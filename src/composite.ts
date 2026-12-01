@@ -317,23 +317,32 @@ export const compositeTools: CompositeTool[] = [
   {
     name: 'addPullRequestComment',
     description:
-      'Comment on a pull request. Without inline — a general discussion comment. With inline {path, to} — an inline review comment on line `to` of the diff (commit SHA is resolved automatically). Replying: pass reply_to with a comment id.',
+      'Comment on a pull request. Set is_thread=true to start a thread in its general discussion. Pass inline {path, to, side?} to start a review thread on a line of the diff. Pass reply_to to reply to a general discussion comment.',
     readOnly: false,
     schema: z.object({
       ...repoArgs,
       ...prArg,
       content: str('Comment content (markdown)'),
+      is_thread: z.boolean().optional().describe('Start a new thread in the general PR discussion'),
       inline: z
         .object({
           path: str('File path in the diff'),
-          to: num('Line number in the NEW version'),
+          to: num('Line number on the selected side of the diff'),
+          side: z
+            .enum(['LEFT', 'RIGHT'])
+            .optional()
+            .describe('LEFT for the old version, RIGHT for the new version (default)'),
         })
         .optional()
-        .describe('Make it an inline diff comment'),
+        .describe('Start an inline review thread on the diff'),
       reply_to: numOpt('Comment id to reply to (general comments only; for inline review threads use replyPullRequestReviewComment)'),
     }),
     handler: async (client, args) => {
       const inline = args['inline'] as Args | undefined;
+      const isThread = args['is_thread'];
+      if (isThread === true && (inline || args['reply_to'] !== undefined)) {
+        throw new Error('is_thread starts a new general discussion thread and cannot be combined with inline or reply_to');
+      }
       if (inline) {
         const pull = asRecord(await client.requestRaw({ method: 'GET', path: prPath(args) }));
         const head = asRecord(pull['head'] ?? {});
@@ -349,13 +358,14 @@ export const compositeTools: CompositeTool[] = [
             commit_id: sha,
             path: inline['path'],
             line: inline['to'],
+            side: inline['side'],
           }),
         });
       }
       return client.requestRaw({
         method: 'POST',
         path: issueCommentsPath(args),
-        body: prune({ body: pick(args, 'content'), reply_to: pick(args, 'reply_to') }),
+        body: prune({ body: pick(args, 'content'), reply_to: pick(args, 'reply_to'), is_thread: isThread }),
       });
     },
   },

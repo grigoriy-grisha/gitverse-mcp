@@ -6,6 +6,7 @@ export interface CompositeTool {
   name: string;
   description: string;
   readOnly: boolean;
+  destructive: boolean;
   schema: z.ZodObject<z.ZodRawShape>;
   handler: (client: GitVerseClient, args: Record<string, unknown>) => Promise<unknown>;
 }
@@ -39,14 +40,11 @@ function asArray(value: unknown): Args[] {
   return value.filter((item): item is Args => typeof item === 'object' && item !== null);
 }
 
-function pick(args: Args, key: string): unknown {
-  const value = args[key];
-  return value === undefined ? undefined : value;
-}
-
 function prune(body: Args): Args {
   return Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined));
 }
+
+const enc = (value: unknown): string => encodeURIComponent(String(value));
 
 async function getMyLogin(client: GitVerseClient): Promise<string> {
   const user = asRecord(await client.requestRaw({ method: 'GET', path: '/user' }));
@@ -57,10 +55,13 @@ async function getMyLogin(client: GitVerseClient): Promise<string> {
   return login;
 }
 
+const repoPath = (args: Args, suffix = '') =>
+  `/repos/${enc(args['owner'])}/${enc(args['repo'])}${suffix}`;
 const prPath = (args: Args, suffix = '') =>
-  `/repos/${args['owner']}/${args['repo']}/pulls/${args['pull_number']}${suffix}`;
-const issueCommentsPath = (args: Args) =>
-  `/repos/${args['owner']}/${args['repo']}/issues/${args['pull_number']}/comments`;
+  `${repoPath(args)}/pulls/${enc(args['pull_number'])}${suffix}`;
+const issuePath = (args: Args, suffix = '') =>
+  `${repoPath(args)}/issues/${enc(args['pull_number'])}${suffix}`;
+const issueCommentsPath = (args: Args) => `${issuePath(args)}/comments`;
 
 export const compositeTools: CompositeTool[] = [
   {
@@ -68,6 +69,7 @@ export const compositeTools: CompositeTool[] = [
     description:
       'List repositories. Without arguments lists the authenticated user\'s repositories; pass org to list organization repositories. Supports page/per_page.',
     readOnly: true,
+    destructive: false,
     schema: z.object({
       org: strOpt('Organization name to list its repositories instead of own'),
       ...pageArgs,
@@ -75,23 +77,25 @@ export const compositeTools: CompositeTool[] = [
     handler: async (client, args) =>
       client.requestRaw({
         method: 'GET',
-        path: typeof args['org'] === 'string' ? `/orgs/${args['org']}/repos` : '/user/repos',
-        query: { page: pick(args, 'page'), per_page: pick(args, 'per_page') },
+        path: typeof args['org'] === 'string' ? `/orgs/${enc(args['org'])}/repos` : '/user/repos',
+        query: prune({ page: args['page'], per_page: args['per_page'] }),
       }),
   },
   {
     name: 'getRepository',
     description: 'Get details of a specific repository.',
     readOnly: true,
+    destructive: false,
     schema: z.object({ ...repoArgs }),
     handler: async (client, args) =>
-      client.requestRaw({ method: 'GET', path: `/repos/${args['owner']}/${args['repo']}` }),
+      client.requestRaw({ method: 'GET', path: repoPath(args) }),
   },
   {
     name: 'getPullRequests',
     description:
       'List pull requests of a repository. state filters by open/closed. Supports page/per_page.',
     readOnly: true,
+    destructive: false,
     schema: z.object({
       ...repoArgs,
       state: z.enum(['open', 'closed']).optional().describe('Filter by PR state'),
@@ -100,8 +104,8 @@ export const compositeTools: CompositeTool[] = [
     handler: async (client, args) =>
       client.requestRaw({
         method: 'GET',
-        path: `/repos/${args['owner']}/${args['repo']}/pulls`,
-        query: prune({ state: pick(args, 'state'), page: pick(args, 'page'), per_page: pick(args, 'per_page') }),
+        path: repoPath(args, '/pulls'),
+        query: prune({ state: args['state'], page: args['page'], per_page: args['per_page'] }),
       }),
   },
   {
@@ -109,6 +113,7 @@ export const compositeTools: CompositeTool[] = [
     description:
       'Create a pull request from head to base. GitVerse has no reviewer requests — use assignees instead. Pass draft=true to create a draft.',
     readOnly: false,
+    destructive: false,
     schema: z.object({
       ...repoArgs,
       title: str('PR title'),
@@ -122,15 +127,15 @@ export const compositeTools: CompositeTool[] = [
     handler: async (client, args) =>
       client.requestRaw({
         method: 'POST',
-        path: `/repos/${args['owner']}/${args['repo']}/pulls`,
+        path: repoPath(args, '/pulls'),
         body: prune({
-          title: pick(args, 'title'),
-          head: pick(args, 'head'),
-          base: pick(args, 'base'),
-          body: pick(args, 'body'),
-          draft: pick(args, 'draft'),
-          assignees: pick(args, 'assignees'),
-          labels: pick(args, 'labels'),
+          title: args['title'],
+          head: args['head'],
+          base: args['base'],
+          body: args['body'],
+          draft: args['draft'],
+          assignees: args['assignees'],
+          labels: args['labels'],
         }),
       }),
   },
@@ -138,6 +143,7 @@ export const compositeTools: CompositeTool[] = [
     name: 'getPullRequest',
     description: 'Get details of a specific pull request.',
     readOnly: true,
+    destructive: false,
     schema: z.object({ ...repoArgs, ...prArg }),
     handler: async (client, args) => client.requestRaw({ method: 'GET', path: prPath(args) }),
   },
@@ -146,6 +152,7 @@ export const compositeTools: CompositeTool[] = [
     description:
       'Update a pull request: title, body, state (open|closed), base branch. assignees and labels are applied through the issue endpoint because a PR is an issue in GitVerse.',
     readOnly: false,
+    destructive: true,
     schema: z.object({
       ...repoArgs,
       ...prArg,
@@ -158,14 +165,14 @@ export const compositeTools: CompositeTool[] = [
     }),
     handler: async (client, args) => {
       const prFields = prune({
-        title: pick(args, 'title'),
-        body: pick(args, 'body'),
-        state: pick(args, 'state'),
-        base: pick(args, 'base'),
+        title: args['title'],
+        body: args['body'],
+        state: args['state'],
+        base: args['base'],
       });
       const issueFields = prune({
-        assignees: pick(args, 'assignees'),
-        labels: pick(args, 'labels'),
+        assignees: args['assignees'],
+        labels: args['labels'],
       });
       if (Object.keys(prFields).length > 0) {
         await client.requestRaw({ method: 'PATCH', path: prPath(args), body: prFields });
@@ -173,7 +180,7 @@ export const compositeTools: CompositeTool[] = [
       if (Object.keys(issueFields).length > 0) {
         await client.requestRaw({
           method: 'PATCH',
-          path: `/repos/${args['owner']}/${args['repo']}/issues/${args['pull_number']}`,
+          path: issuePath(args),
           body: issueFields,
         });
       }
@@ -182,25 +189,28 @@ export const compositeTools: CompositeTool[] = [
   },
   {
     name: 'getPullRequestActivity',
-    description: 'Get the activity/timeline of a pull request.',
+    description: 'Get the activity/timeline of a pull request. Supports page/per_page.',
     readOnly: true,
-    schema: z.object({ ...repoArgs, ...prArg }),
+    destructive: false,
+    schema: z.object({ ...repoArgs, ...prArg, ...pageArgs }),
     handler: async (client, args) =>
       client.requestRaw({
         method: 'GET',
-        path: `/repos/${args['owner']}/${args['repo']}/issues/${args['pull_number']}/timeline`,
+        path: issuePath(args, '/timeline'),
+        query: prune({ page: args['page'], per_page: args['per_page'] }),
       }),
   },
   {
     name: 'approvePullRequest',
     description: 'Approve a pull request by submitting an APPROVED review.',
     readOnly: false,
+    destructive: false,
     schema: z.object({ ...repoArgs, ...prArg, body: strOpt('Approval comment') }),
     handler: async (client, args) =>
       client.requestRaw({
         method: 'POST',
         path: prPath(args, '/reviews'),
-        body: prune({ event: 'APPROVED', body: pick(args, 'body') }),
+        body: prune({ event: 'APPROVED', body: args['body'] }),
       }),
   },
   {
@@ -208,13 +218,14 @@ export const compositeTools: CompositeTool[] = [
     description:
       'Remove your approval: finds your latest APPROVED review on the pull request and deletes it.',
     readOnly: false,
+    destructive: true,
     schema: z.object({ ...repoArgs, ...prArg }),
     handler: async (client, args) => {
       const login = await getMyLogin(client);
       const reviews = asArray(
         await client.requestRaw({ method: 'GET', path: prPath(args, '/reviews') }),
       );
-      const mine = reviews.find(
+      const mine = [...reviews].reverse().find(
         (review) =>
           review['state'] === 'APPROVED' &&
           asRecord(review['user'] ?? {})['login'] === login,
@@ -223,7 +234,7 @@ export const compositeTools: CompositeTool[] = [
       if (typeof id !== 'number' && typeof id !== 'string') {
         throw new Error(`No APPROVED review by '${login}' found on this pull request`);
       }
-      return client.requestRaw({ method: 'DELETE', path: prPath(args, `/reviews/${id}`) });
+      return client.requestRaw({ method: 'DELETE', path: prPath(args, `/reviews/${enc(id)}`) });
     },
   },
   {
@@ -231,9 +242,10 @@ export const compositeTools: CompositeTool[] = [
     description:
       'Decline (close) a pull request. An optional message is posted to the discussion before closing.',
     readOnly: false,
+    destructive: true,
     schema: z.object({ ...repoArgs, ...prArg, message: strOpt('Reason for declining') }),
     handler: async (client, args) => {
-      const message = pick(args, 'message');
+      const message = args['message'];
       if (typeof message === 'string' && message.length > 0) {
         await client.requestRaw({
           method: 'POST',
@@ -252,31 +264,34 @@ export const compositeTools: CompositeTool[] = [
     name: 'requestChanges',
     description: 'Request changes on a pull request by submitting a REQUEST_CHANGES review.',
     readOnly: false,
+    destructive: false,
     schema: z.object({ ...repoArgs, ...prArg, body: strOpt('What should be changed') }),
     handler: async (client, args) =>
       client.requestRaw({
         method: 'POST',
         path: prPath(args, '/reviews'),
-        body: prune({ event: 'REQUEST_CHANGES', body: pick(args, 'body') }),
+        body: prune({ event: 'REQUEST_CHANGES', body: args['body'] }),
       }),
   },
   {
     name: 'removeChangeRequest',
     description:
-      'Remove your change request by superseding it with an APPROVED review (GitVerse has no dedicated un-request endpoint).',
+      'Remove your change request. WARNING: submits an APPROVED review because GitVerse has no dedicated un-request endpoint.',
     readOnly: false,
+    destructive: true,
     schema: z.object({ ...repoArgs, ...prArg, body: strOpt('Optional comment') }),
     handler: async (client, args) =>
       client.requestRaw({
         method: 'POST',
         path: prPath(args, '/reviews'),
-        body: prune({ event: 'APPROVED', body: pick(args, 'body') }),
+        body: prune({ event: 'APPROVED', body: args['body'] }),
       }),
   },
   {
     name: 'createDraftPullRequest',
     description: 'Create a draft pull request (equivalent to createPullRequest with draft=true).',
     readOnly: false,
+    destructive: false,
     schema: z.object({
       ...repoArgs,
       title: str('PR title'),
@@ -287,31 +302,38 @@ export const compositeTools: CompositeTool[] = [
     handler: async (client, args) =>
       client.requestRaw({
         method: 'POST',
-        path: `/repos/${args['owner']}/${args['repo']}/pulls`,
+        path: repoPath(args, '/pulls'),
         body: prune({
-          title: pick(args, 'title'),
-          head: pick(args, 'head'),
-          base: pick(args, 'base'),
-          body: pick(args, 'body'),
+          title: args['title'],
+          head: args['head'],
+          base: args['base'],
+          body: args['body'],
           draft: true,
         }),
       }),
   },
   {
     name: 'getPullRequestComments',
-    description: 'List discussion comments on a pull request. Supports since/before filters.',
+    description: 'List discussion comments on a pull request. Supports since/before filters and page/per_page.',
     readOnly: true,
+    destructive: false,
     schema: z.object({
       ...repoArgs,
       ...prArg,
       since: strOpt('Only comments created after this ISO timestamp'),
       before: strOpt('Only comments created before this ISO timestamp'),
+      ...pageArgs,
     }),
     handler: async (client, args) =>
       client.requestRaw({
         method: 'GET',
         path: issueCommentsPath(args),
-        query: { since: pick(args, 'since'), before: pick(args, 'before') },
+        query: prune({
+          since: args['since'],
+          before: args['before'],
+          page: args['page'],
+          per_page: args['per_page'],
+        }),
       }),
   },
   {
@@ -319,6 +341,7 @@ export const compositeTools: CompositeTool[] = [
     description:
       'Comment on a pull request. Set is_thread=true to start a thread in its general discussion. Pass inline {path, to, side?} to start a review thread on a line of the diff (commit SHA is resolved automatically). Pass reply_to to reply to a general discussion comment; use replyPullRequestReviewComment for inline diff threads.',
     readOnly: false,
+    destructive: false,
     schema: z.object({
       ...repoArgs,
       ...prArg,
@@ -357,7 +380,7 @@ export const compositeTools: CompositeTool[] = [
           method: 'POST',
           path: prPath(args, '/comments'),
           body: prune({
-            body: pick(args, 'content'),
+            body: args['content'],
             commit_id: sha,
             path: inline['path'],
             line: inline['to'],
@@ -368,7 +391,7 @@ export const compositeTools: CompositeTool[] = [
       return client.requestRaw({
         method: 'POST',
         path: issueCommentsPath(args),
-        body: prune({ body: pick(args, 'content'), reply_to: pick(args, 'reply_to'), is_thread: isThread }),
+        body: prune({ body: args['content'], reply_to: args['reply_to'], is_thread: isThread }),
       });
     },
   },
@@ -377,6 +400,7 @@ export const compositeTools: CompositeTool[] = [
     description:
       'List reviews of a pull request (id, state APPROVED/REQUEST_CHANGES/COMMENT, author). Review comments themselves are not exposed by the GitVerse public API.',
     readOnly: true,
+    destructive: false,
     schema: z.object({ ...repoArgs, ...prArg }),
     handler: async (client, args) =>
       client.requestRaw({ method: 'GET', path: prPath(args, '/reviews') }),
@@ -386,6 +410,7 @@ export const compositeTools: CompositeTool[] = [
     description:
       'Reply inside an existing inline review thread of a pull request. comment_id is the id of any comment of the thread (the number in the #comment-<id> anchor of the PR web page). Works through in_reply_to: POST /pulls/{n}/comments.',
     readOnly: false,
+    destructive: false,
     schema: z.object({
       ...repoArgs,
       ...prArg,
@@ -403,6 +428,7 @@ export const compositeTools: CompositeTool[] = [
     name: 'updatePullRequestComment',
     description: 'Edit a discussion comment on a pull request.',
     readOnly: false,
+    destructive: true,
     schema: z.object({
       ...repoArgs,
       ...prArg,
@@ -412,14 +438,15 @@ export const compositeTools: CompositeTool[] = [
     handler: async (client, args) =>
       client.requestRaw({
         method: 'PATCH',
-        path: `${issueCommentsPath(args)}/${args['comment_id']}`,
-        body: { body: pick(args, 'content') },
+        path: `${issueCommentsPath(args)}/${enc(args['comment_id'])}`,
+        body: { body: args['content'] },
       }),
   },
   {
     name: 'deletePullRequestComment',
     description: 'Delete a discussion comment on a pull request.',
     readOnly: false,
+    destructive: true,
     schema: z.object({
       ...repoArgs,
       ...prArg,
@@ -428,27 +455,33 @@ export const compositeTools: CompositeTool[] = [
     handler: async (client, args) =>
       client.requestRaw({
         method: 'DELETE',
-        path: `${issueCommentsPath(args)}/${args['comment_id']}`,
+        path: `${issueCommentsPath(args)}/${enc(args['comment_id'])}`,
       }),
   },
   {
     name: 'getPullRequestDiff',
-    description: 'Get the changed files of a pull request, including per-file patches.',
+    description: 'Get the changed files of a pull request, including per-file patches. Supports page/per_page.',
     readOnly: true,
-    schema: z.object({ ...repoArgs, ...prArg }),
+    destructive: false,
+    schema: z.object({ ...repoArgs, ...prArg, ...pageArgs }),
     handler: async (client, args) =>
-      client.requestRaw({ method: 'GET', path: prPath(args, '/files') }),
+      client.requestRaw({
+        method: 'GET',
+        path: prPath(args, '/files'),
+        query: prune({ page: args['page'], per_page: args['per_page'] }),
+      }),
   },
   {
     name: 'getPullRequestCommits',
     description: 'List the commits of a pull request. Supports page/per_page.',
     readOnly: true,
+    destructive: false,
     schema: z.object({ ...repoArgs, ...prArg, ...pageArgs }),
     handler: async (client, args) =>
       client.requestRaw({
         method: 'GET',
         path: prPath(args, '/commits'),
-        query: { page: pick(args, 'page'), per_page: pick(args, 'per_page') },
+        query: prune({ page: args['page'], per_page: args['per_page'] }),
       }),
   },
   {
@@ -456,6 +489,7 @@ export const compositeTools: CompositeTool[] = [
     description:
       'List CI runs (GitVerse Actions, Bitbucket Pipelines analog). Filters: status, branch, event. Supports page/per_page.',
     readOnly: true,
+    destructive: false,
     schema: z.object({
       ...repoArgs,
       status: z
@@ -469,13 +503,13 @@ export const compositeTools: CompositeTool[] = [
     handler: async (client, args) =>
       client.requestRaw({
         method: 'GET',
-        path: `/repos/${args['owner']}/${args['repo']}/actions/runs`,
+        path: repoPath(args, '/actions/runs'),
         query: prune({
-          status: pick(args, 'status'),
-          branch: pick(args, 'branch'),
-          event: pick(args, 'event'),
-          page: pick(args, 'page'),
-          per_page: pick(args, 'per_page'),
+          status: args['status'],
+          branch: args['branch'],
+          event: args['event'],
+          page: args['page'],
+          per_page: args['per_page'],
         }),
       }),
   },
@@ -483,17 +517,19 @@ export const compositeTools: CompositeTool[] = [
     name: 'getPipelineRun',
     description: 'Get details of a CI run.',
     readOnly: true,
+    destructive: false,
     schema: z.object({ ...repoArgs, run_id: num('CI run id') }),
     handler: async (client, args) =>
       client.requestRaw({
         method: 'GET',
-        path: `/repos/${args['owner']}/${args['repo']}/actions/runs/${args['run_id']}`,
+        path: repoPath(args, `/actions/runs/${enc(args['run_id'])}`),
       }),
   },
   {
     name: 'runPipeline',
     description: 'Trigger a CI run of a workflow on a branch or tag.',
     readOnly: false,
+    destructive: false,
     schema: z.object({
       ...repoArgs,
       workflow: str('Workflow file name or id'),
@@ -505,43 +541,47 @@ export const compositeTools: CompositeTool[] = [
       const queryKey = args['ref_type'] === 'tag' ? 'tag' : 'branch';
       return client.requestRaw({
         method: 'POST',
-        path: `/repos/${args['owner']}/${args['repo']}/actions/workflows/${args['workflow']}/dispatches`,
-        query: { [queryKey]: pick(args, 'ref_name') },
-        body: pick(args, 'inputs') ?? {},
+        path: repoPath(args, `/actions/workflows/${enc(args['workflow'])}/dispatches`),
+        query: { [queryKey]: args['ref_name'] },
+        body: args['inputs'] ?? {},
       });
     },
   },
   {
     name: 'getPipelineSteps',
-    description: 'List jobs (steps) of a CI run.',
+    description: 'List jobs (steps) of a CI run. Supports page/per_page.',
     readOnly: true,
-    schema: z.object({ ...repoArgs, run_id: num('CI run id') }),
+    destructive: false,
+    schema: z.object({ ...repoArgs, run_id: num('CI run id'), ...pageArgs }),
     handler: async (client, args) =>
       client.requestRaw({
         method: 'GET',
-        path: `/repos/${args['owner']}/${args['repo']}/actions/runs/${args['run_id']}/jobs`,
+        path: repoPath(args, `/actions/runs/${enc(args['run_id'])}/jobs`),
+        query: prune({ page: args['page'], per_page: args['per_page'] }),
       }),
   },
   {
     name: 'getPipelineStep',
     description: 'Get details of a CI job (step).',
     readOnly: true,
+    destructive: false,
     schema: z.object({ ...repoArgs, job_id: num('CI job id') }),
     handler: async (client, args) =>
       client.requestRaw({
         method: 'GET',
-        path: `/repos/${args['owner']}/${args['repo']}/actions/jobs/${args['job_id']}`,
+        path: repoPath(args, `/actions/jobs/${enc(args['job_id'])}`),
       }),
   },
   {
     name: 'getPipelineStepLogs',
     description: 'Get logs of a CI job (step).',
     readOnly: true,
+    destructive: false,
     schema: z.object({ ...repoArgs, job_id: num('CI job id') }),
     handler: async (client, args) =>
       client.requestRaw({
         method: 'GET',
-        path: `/repos/${args['owner']}/${args['repo']}/actions/jobs/${args['job_id']}/logs`,
+        path: repoPath(args, `/actions/jobs/${enc(args['job_id'])}/logs`),
       }),
   },
 ];

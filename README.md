@@ -187,7 +187,7 @@ API GitVerse ограничивает **2000 запросов в час** на �
 - [Комментарии](#комментарии)
 - [CI (GitVerse Actions)](#ci-gitverse-actions)
 
-Если не указано иное, листинги (`listRepositories`, `getPullRequests`, `getPullRequestCommits`, `listPipelineRuns`) принимают опциональные параметры пагинации:
+Если не указано иное, листинги (`listRepositories`, `getPullRequests`, `getPullRequestActivity`, `getPullRequestComments`, `getPullRequestDiff`, `getPullRequestCommits`, `listPipelineRuns`, `getPipelineSteps`) принимают опциональные параметры пагинации:
 
 - `page` (optional): номер страницы, начиная с 1. По умолчанию возвращается первая страница.
 - `per_page` (optional): количество элементов на странице.
@@ -415,7 +415,7 @@ replyPullRequestReviewComment(owner, repo, 14, 882677, "Не воспроизв�
 
 Список ревью PR (id, состояние `APPROVED`/`REQUEST_CHANGES`/`COMMENT`, автор).
 
-> ⚠️ Ограничения публичного API GitVerse: он не отдаёт **список** инлайн-комментариев (`GET /pulls/{n}/comments` не поддерживается) и не имеет эндпоинта **резолва тредов** — «Завершить тред» умеет только веб-интерфейс (внутренний API с cookie-сессией). Если эти операции нужны не из браузера — стоит запросить их у платформы GitVerse.
+> Ограничения публичного API GitVerse: он не отдаёт **список** инлайн-комментариев (`GET /pulls/{n}/comments` не поддерживается) и не имеет эндпоинта **резолва тредов** — «Завершить тред» умеет только веб-интерфейс (внутренний API с cookie-сессией). Если эти операции нужны не из браузера — стоит запросить их у платформы GitVerse.
 
 #### `updatePullRequestComment`
 
@@ -542,7 +542,7 @@ GITVERSE_TOKEN="ваш-токен" npm start
 ### Структура
 
 ```
-src/composite.ts   25 тулов: имена и семантика Bitbucket MCP, вызовы API GitVerse
+src/composite.ts   27 тулов: имена и семантика Bitbucket MCP, вызовы API GitVerse
 src/client.ts      HTTP-клиент: Bearer + vendor Accept, 429/Retry-After, ошибки
 src/server.ts      MCP-сервер: регистрация тулов, аннотации readOnlyHint
 src/index.ts       stdio-транспорт, env-конфигурация
@@ -556,7 +556,7 @@ test/              vitest: клиент, тулы, e2e по InMemoryTransport
 ## Ссылки
 
 - [GitHub-репозиторий](https://github.com/grigoriy-grisha/gitverse-mcp)
-- [npm-пакет](https://www.npmjs.com/package/gitverse-mcp)
+- [npm-пакет](https://www.npmjs.com/package/@grigoriy-grisha/gitverse-mcp)
 - [Документация публичного API GitVerse](https://gitverse.ru/docs/developers/public-api)
 - [Токены GitVerse](https://gitverse.ru/docs/collaborative/authentification/tokens)
 - [GitVerse MCP (официальный, hosted)](https://gitverse.ru/docs/ai/mcp)

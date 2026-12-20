@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { GitVerseApiError, GitVerseClient } from '../src/client.js';
+import { GitVerseApiError, GitVerseClient, parseRetryAfterMs } from '../src/client.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(status === 204 ? null : JSON.stringify(body), {
@@ -14,10 +14,10 @@ describe('GitVerseClient', () => {
     const fetchMock = vi.fn(async () => jsonResponse({ id: 1 }));
     const client = new GitVerseClient({ token: 'secret-token', fetchImpl: fetchMock });
 
-    await client.requestRaw({ method: 'GET', path: '/repos/epmp/ae-table' });
+    await client.requestRaw({ method: 'GET', path: '/repos/acme/demo' });
 
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('https://api.gitverse.ru/repos/epmp/ae-table');
+    expect(url).toBe('https://api.gitverse.ru/repos/acme/demo');
     const headers = new Headers(init.headers);
     expect(headers.get('Accept')).toBe('application/vnd.gitverse.object+json; version=1');
     expect(headers.get('Authorization')).toBe('Bearer secret-token');
@@ -132,5 +132,32 @@ describe('GitVerseClient', () => {
 
     const result = await client.requestRaw({ method: 'GET', path: '/logs' });
     expect(result).toBe('plain log output');
+  });
+
+  it('attaches an AbortSignal timeout to outgoing requests', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+    const client = new GitVerseClient({ fetchImpl: fetchMock, timeoutMs: 5_000 });
+
+    await client.requestRaw({ method: 'GET', path: '/user' });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('parses Retry-After seconds, negative values, HTTP-date and invalid values', () => {
+    expect(parseRetryAfterMs(null, 30_000)).toBe(1000);
+    expect(parseRetryAfterMs('', 30_000)).toBe(1000);
+    expect(parseRetryAfterMs('-5', 30_000)).toBe(0);
+    expect(parseRetryAfterMs('2', 30_000)).toBe(2000);
+    expect(parseRetryAfterMs('60', 10_000)).toBe(10_000);
+    expect(parseRetryAfterMs('not-a-date', 30_000)).toBe(1000);
+
+    const future = new Date(Date.now() + 5_000).toUTCString();
+    const parsedFuture = parseRetryAfterMs(future, 30_000);
+    expect(parsedFuture).toBeGreaterThan(0);
+    expect(parsedFuture).toBeLessThanOrEqual(5_000);
+
+    const past = new Date(Date.now() - 10_000).toUTCString();
+    expect(parseRetryAfterMs(past, 30_000)).toBe(0);
   });
 });

@@ -22,6 +22,7 @@ function makeClient(routes: Array<{ status?: number; body?: unknown }>): {
       body: init?.body ? JSON.parse(init.body as string) : undefined,
     });
     const route = routes[Math.min(step, routes.length - 1)];
+    if (!route) throw new Error('No mock route configured');
     step += 1;
     return new Response(route.body === undefined ? null : JSON.stringify(route.body), {
       status: route.status ?? 200,
@@ -49,14 +50,14 @@ describe('composite tools', () => {
   it('approvePullRequest submits an APPROVED review', async () => {
     const { client, calls } = makeClient([{ body: { id: 1 } }]);
     const result = await tool('approvePullRequest').handler(client, {
-      owner: 'epmp',
-      repo: 'ae-table',
+      owner: 'acme',
+      repo: 'demo',
       pull_number: 14,
       body: 'lgtm',
     });
     expect(result).toEqual({ id: 1 });
     expect(calls[0]?.method).toBe('POST');
-    expect(calls[0]?.url).toContain('/repos/epmp/ae-table/pulls/14/reviews');
+    expect(calls[0]?.url).toContain('/repos/acme/demo/pulls/14/reviews');
     expect(calls[0]?.body).toEqual({ event: 'APPROVED', body: 'lgtm' });
   });
 
@@ -135,37 +136,39 @@ describe('composite tools', () => {
   it('getPullRequestReviews lists reviews', async () => {
     const { client, calls } = makeClient([{ body: [{ id: 138428, state: 'COMMENT' }] }]);
     const result = await tool('getPullRequestReviews').handler(client, {
-      owner: 'epmp',
-      repo: 'ae-table',
+      owner: 'acme',
+      repo: 'demo',
       pull_number: 14,
     });
     expect(result).toEqual([{ id: 138428, state: 'COMMENT' }]);
     expect(calls[0]?.method).toBe('GET');
-    expect(calls[0]?.url).toContain('/repos/epmp/ae-table/pulls/14/reviews');
+    expect(calls[0]?.url).toContain('/repos/acme/demo/pulls/14/reviews');
   });
 
   it('replyPullRequestReviewComment posts an in_reply_to comment into the thread', async () => {
     const { client, calls } = makeClient([{ body: { id: 888130 } }]);
     const result = await tool('replyPullRequestReviewComment').handler(client, {
-      owner: 'epmp',
-      repo: 'ae-table',
+      owner: 'acme',
+      repo: 'demo',
       pull_number: 14,
       comment_id: 882677,
       content: 'fixed',
     });
     expect(result).toEqual({ id: 888130 });
     expect(calls[0]?.method).toBe('POST');
-    expect(calls[0]?.url).toContain('/repos/epmp/ae-table/pulls/14/comments');
+    expect(calls[0]?.url).toContain('/repos/acme/demo/pulls/14/comments');
     expect(calls[0]?.body).toEqual({ body: 'fixed', in_reply_to: 882677 });
   });
 
-  it('unapprovePullRequest deletes only own APPROVED review', async () => {
+  it('unapprovePullRequest deletes only the latest own APPROVED review', async () => {
     const { client, calls } = makeClient([
       { body: { login: 'me' } },
       {
         body: [
+          { id: 5, state: 'APPROVED', user: { login: 'me' } },
           { id: 7, state: 'APPROVED', user: { login: 'other' } },
           { id: 9, state: 'APPROVED', user: { login: 'me' } },
+          { id: 11, state: 'COMMENT', user: { login: 'me' } },
         ],
       },
       { status: 204 },
@@ -230,5 +233,65 @@ describe('composite tools', () => {
     });
     expect(tagClient.calls[0]?.url).toContain('/workflows/ci.yml/dispatches?tag=v1.0.0');
     expect(tagClient.calls[0]?.body).toEqual({});
+  });
+
+  it('URL-encodes path segments with special characters', async () => {
+    const repoClient = makeClient([{ body: {} }]);
+    await tool('getRepository').handler(repoClient.client, {
+      owner: 'my org/sub',
+      repo: 'repo?a=1#b',
+    });
+    expect(repoClient.calls[0]?.url).toBe(
+      'https://api.gitverse.ru/repos/my%20org%2Fsub/repo%3Fa%3D1%23b',
+    );
+
+    const wfClient = makeClient([{ status: 204 }]);
+    await tool('runPipeline').handler(wfClient.client, {
+      owner: 'acme',
+      repo: 'demo',
+      workflow: 'ci/build.yml',
+      ref_type: 'branch',
+      ref_name: 'main',
+    });
+    expect(wfClient.calls[0]?.url).toBe(
+      'https://api.gitverse.ru/repos/acme/demo/actions/workflows/ci%2Fbuild.yml/dispatches?branch=main',
+    );
+  });
+
+  it('forwards pagination params for PR and pipeline listings', async () => {
+    const { client, calls } = makeClient([{ body: [] }]);
+    await tool('getPullRequestComments').handler(client, {
+      owner: 'acme',
+      repo: 'demo',
+      pull_number: 3,
+      page: 2,
+      per_page: 50,
+    });
+    await tool('getPullRequestDiff').handler(client, {
+      owner: 'acme',
+      repo: 'demo',
+      pull_number: 3,
+      page: 2,
+      per_page: 20,
+    });
+    await tool('getPullRequestActivity').handler(client, {
+      owner: 'acme',
+      repo: 'demo',
+      pull_number: 3,
+      page: 3,
+      per_page: 10,
+    });
+    await tool('getPipelineSteps').handler(client, {
+      owner: 'acme',
+      repo: 'demo',
+      run_id: 99,
+      page: 2,
+      per_page: 30,
+    });
+
+    expect(calls[0]?.url).toContain('/issues/3/comments?page=2&per_page=50');
+    expect(calls[1]?.url).toContain('/pulls/3/files?page=2&per_page=20');
+    expect(calls[2]?.url).toContain('/issues/3/timeline?page=3&per_page=10');
+    expect(calls[3]?.url).toContain('/actions/runs/99/jobs?page=2&per_page=30');
   });
 });

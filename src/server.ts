@@ -19,7 +19,7 @@ export function createGitVerseServer(options: ServerOptions): McpServer {
         inputSchema: tool.schema.shape,
         annotations: {
           readOnlyHint: tool.readOnly,
-          destructiveHint: !tool.readOnly,
+          destructiveHint: tool.destructive,
           idempotentHint: tool.readOnly,
           openWorldHint: true,
         },
@@ -27,8 +27,9 @@ export function createGitVerseServer(options: ServerOptions): McpServer {
       async (args: Record<string, unknown>) => {
         try {
           const result = await tool.handler(options.client, args ?? {});
+          const text = typeof result === 'string' ? result : JSON.stringify(result ?? null, null, 2);
           return {
-            content: [{ type: 'text', text: JSON.stringify(result ?? null, null, 2) }],
+            content: [{ type: 'text', text }],
           };
         } catch (error) {
           const message =

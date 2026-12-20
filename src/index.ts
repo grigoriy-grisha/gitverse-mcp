@@ -25,6 +25,12 @@ async function main(): Promise<void> {
 
   const server = createGitVerseServer({ client });
 
+  const shutdown = (): void => {
+    void server.close().finally(() => process.exit(0));
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
   console.error('gitverse-mcp: connected over stdio');

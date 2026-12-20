@@ -20,6 +20,7 @@ export interface GitVerseClientOptions {
   apiVersion?: string;
   maxRetries?: number;
   maxRetryDelayMs?: number;
+  timeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
 
@@ -36,6 +37,7 @@ export class GitVerseClient {
   private readonly apiVersion: string;
   private readonly maxRetries: number;
   private readonly maxRetryDelayMs: number;
+  private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: GitVerseClientOptions = {}) {
@@ -44,6 +46,7 @@ export class GitVerseClient {
     this.apiVersion = options.apiVersion ?? '1';
     this.maxRetries = options.maxRetries ?? 3;
     this.maxRetryDelayMs = options.maxRetryDelayMs ?? 30_000;
+    this.timeoutMs = options.timeoutMs ?? 30_000;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -72,11 +75,12 @@ export class GitVerseClient {
   }
 
   private async send(url: string, init: RequestInit, attempt = 0): Promise<unknown> {
-    const res = await this.fetchImpl(url, init);
+    const requestInit: RequestInit =
+      this.timeoutMs > 0 ? { ...init, signal: AbortSignal.timeout(this.timeoutMs) } : init;
+    const res = await this.fetchImpl(url, requestInit);
 
     if (res.status === 429 && attempt < this.maxRetries) {
-      const retryAfter = Number(res.headers.get('Retry-After') ?? '1');
-      const delayMs = Math.min(Number.isFinite(retryAfter) ? retryAfter * 1000 : 1000, this.maxRetryDelayMs);
+      const delayMs = parseRetryAfterMs(res.headers.get('Retry-After'), this.maxRetryDelayMs);
       await sleep(delayMs);
       return this.send(url, init, attempt + 1);
     }
@@ -116,6 +120,22 @@ function parseErrorBody(raw: string): { code?: string; message?: string } {
   } catch {
     return { message: raw.slice(0, 500) };
   }
+}
+
+export function parseRetryAfterMs(header: string | null, maxMs: number): number {
+  const fallback = Math.min(1000, maxMs);
+  if (header === null) return fallback;
+  const trimmed = header.trim();
+  if (trimmed.length === 0) return fallback;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds)) {
+    return Math.min(Math.max(0, seconds * 1000), maxMs);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.min(Math.max(0, dateMs - Date.now()), maxMs);
+  }
+  return fallback;
 }
 
 function sleep(ms: number): Promise<void> {

@@ -129,6 +129,42 @@ describe('gitverse MCP server', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('rejects combining is_thread=true with inline', async () => {
+    const { mcpClient, fetchMock } = await connect(new Map());
+    const result = await mcpClient.callTool({
+      name: 'addPullRequestComment',
+      arguments: {
+        owner: 'o',
+        repo: 'r',
+        pull_number: 42,
+        content: 'Discuss this',
+        is_thread: true,
+        inline: { path: 'src/index.ts', to: 8 },
+      },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects combining inline with reply_to', async () => {
+    const { mcpClient, fetchMock } = await connect(new Map());
+    const result = await mcpClient.callTool({
+      name: 'addPullRequestComment',
+      arguments: {
+        owner: 'o',
+        repo: 'r',
+        pull_number: 42,
+        content: 'Reply inline',
+        inline: { path: 'src/index.ts', to: 8 },
+        reply_to: 1,
+      },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('reports API errors as tool errors instead of crashing', async () => {
     const fetchMock = vi.fn(async () =>
       new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'repo not found' } }), {

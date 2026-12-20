@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 async function connect(fakeResponses: Map<RegExp, unknown>) {
-  const fetchMock = vi.fn(async (url: string | URL | RequestInfo) => {
+  const fetchMock = vi.fn(async (url: string | URL | Request) => {
     const target = typeof url === 'string' ? url : url.toString();
     for (const [pattern, body] of fakeResponses) {
       if (pattern.test(target)) {

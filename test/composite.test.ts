@@ -15,7 +15,7 @@ function makeClient(routes: Array<{ status?: number; body?: unknown }>): {
 } {
   const calls: Call[] = [];
   let step = 0;
-  const fetchMock = vi.fn(async (url: string | URL | RequestInfo, init?: RequestInit) => {
+  const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     calls.push({
       method: (init?.method ?? 'GET').toUpperCase(),
       url: typeof url === 'string' ? url : url.toString(),
